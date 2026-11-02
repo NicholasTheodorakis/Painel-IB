@@ -38,7 +38,7 @@ button{cursor:pointer}
 .brand .meta{font:500 12px var(--mono);opacity:.85;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 .sync{display:inline-flex;align-items:center;gap:6px}
 .sync i{width:8px;height:8px;border-radius:50%;background:var(--lime);display:inline-block}
-.sync.local i{background:var(--gold)}
+.sync.local i,.sync.busy i{background:var(--gold)} .sync.busy i{animation:pulse 1.2s infinite} .sync.err i{background:var(--red)}
 .tabs{display:flex;gap:2px;overflow-x:auto;margin-top:8px;scrollbar-width:none}
 .tabs::-webkit-scrollbar{display:none}
 .tab{background:transparent;border:0;color:inherit;opacity:.78;padding:9px 13px;border-radius:8px 8px 0 0;font-weight:600;font-size:14px;white-space:nowrap}
@@ -267,12 +267,12 @@ const between=(x,a,b)=>x>=a&&x<=b;
 /* ---------- state ---------- */
 let state={days:{},topics:{},settings:{offset:0}};
 const LS="ibpainel.v1";
-try{const raw=localStorage.getItem(LS);if(raw){const s=JSON.parse(raw);state={days:s.days||{},topics:s.topics||{},settings:Object.assign({offset:0},s.settings||{})}}}catch(e){}
+try{const raw=localStorage.getItem(LS);if(raw){const s=JSON.parse(raw);state={days:s.days||{},topics:s.topics||{},settings:Object.assign({offset:0},s.settings||{}),topicsU:s.topicsU||0,settingsU:s.settingsU||0}}}catch(e){}
 function mirror(){try{localStorage.setItem(LS,JSON.stringify(state))}catch(e){}}
 let db=null, mode="local";
 const timers={}, chains={};
 function save(path,getBody){
-  mirror();
+  mirror();schedulePush();
   if(!db) return;
   clearTimeout(timers[path]);
   timers[path]=setTimeout(()=>{
@@ -285,10 +285,49 @@ function save(path,getBody){
   },700);
 }
 function dayState(iso){return state.days[iso]||(state.days[iso]={c:{}})}
-function saveDay(iso){save("days/"+iso,()=>state.days[iso])}
-function saveTopics(){save("meta/topics",()=>({lv:state.topics}))}
-function saveSettings(){save("meta/settings",()=>state.settings)}
-function setSync(kind,text){const el=document.getElementById("sync");el.className="sync"+(kind==="local"?" local":"");el.querySelector("span").textContent=text}
+function saveDay(iso){dayState(iso).u=Date.now();save("days/"+iso,()=>state.days[iso])}
+function saveTopics(){state.topicsU=Date.now();save("meta/topics",()=>({lv:state.topics}))}
+function saveSettings(){state.settingsU=Date.now();save("meta/settings",()=>state.settings)}
+function setSync(kind,text){const el=document.getElementById("sync");el.className="sync "+kind;el.querySelector("span").textContent=text}
+/* ---------- sincronização via GitHub Gist ---------- */
+const GS="ibpainel.gist", GFILE="painel-ib.json", GDESC="Painel IB — progresso (sincronização)";
+let gist={token:"",id:""}, lastSync=null, pushT=null, pushing=false, pendingPush=false;
+try{gist=Object.assign(gist,JSON.parse(localStorage.getItem(GS)||"{}"))}catch(e){}
+function saveGistCfg(){try{localStorage.setItem(GS,JSON.stringify(gist))}catch(e){}}
+async function gh(path,opt){opt=opt||{};const r=await fetch("https://api.github.com"+path,{method:opt.method||"GET",cache:"no-store",body:opt.body,headers:Object.assign({"Accept":"application/vnd.github+json","Authorization":"Bearer "+gist.token},opt.body?{"Content-Type":"application/json"}:{})});if(!r.ok){const e=new Error("github "+r.status);e.status=r.status;throw e}return r.status===204?null:r.json()}
+function payload(){return {v:1,at:Date.now(),days:state.days,topics:state.topics,topicsU:state.topicsU||0,settings:state.settings,settingsU:state.settingsU||0}}
+async function readRemote(){const g=await gh("/gists/"+gist.id);const f=g.files&&g.files[GFILE];if(!f)return null;let txt=f.content;if(f.truncated&&f.raw_url){txt=await (await fetch(f.raw_url,{cache:"no-store"})).text()}try{return JSON.parse(txt||"{}")}catch(e){return null}}
+function mergeDay(l,r){if(!l)return [JSON.parse(JSON.stringify(r)),true];const o=JSON.parse(JSON.stringify(l));let ch=false;o.c=o.c||{};o.t=o.t||{};o.ft=o.ft||{};
+  const rc=r.c||{},rt=r.t||{};for(const k of new Set([...Object.keys(rc),...Object.keys(rt)])){const a=o.t[k]||0,b=rt[k]||0;
+    if(b>a){if(rc[k])o.c[k]=1;else delete o.c[k];o.t[k]=b;ch=true}else if(!a&&!b&&rc[k]&&!o.c[k]){o.c[k]=1;ch=true}}
+  const rf=r.ft||{};for(const f of ["nota","horas","energia","notas"]){const a=o.ft[f]||0,b=rf[f]||0;if(b>a||(!a&&!b&&o[f]===undefined&&r[f]!==undefined)){if(r[f]===undefined)delete o[f];else o[f]=r[f];o.ft[f]=b;ch=true}}
+  o.u=Math.max(l.u||0,r.u||0);return [o,ch]}
+function merge(r){if(!r||typeof r!=="object")return false;let ch=false;const rd=r.days||{};for(const d in rd){const [m,c]=mergeDay(state.days[d],rd[d]);if(c){state.days[d]=m;ch=true}}
+  if((r.topicsU||0)>(state.topicsU||0)){state.topics=r.topics||{};state.topicsU=r.topicsU;ch=true}
+  if((r.settingsU||0)>(state.settingsU||0)){state.settings=Object.assign({offset:0},r.settings||{});state.settingsU=r.settingsU;ch=true}
+  return ch}
+function hhmm(d){return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0")}
+function softRender(){const ae=document.activeElement;if(ae&&/INPUT|TEXTAREA/.test(ae.tagName))return;const sy=window.scrollY;render();window.scrollTo(0,sy)}
+function syncErr(e){if(e&&e.status===401){setSync("err","Token inválido ou expirado");}else if(e&&e.status===404){setSync("err","Arquivo de sincronização não encontrado");}else{setSync("local","Sem conexão — salvo neste aparelho")}}
+async function pull(){if(!gist.token||!gist.id)return;try{setSync("busy","Sincronizando…");const r=await readRemote();if(merge(r)){mirror();softRender()}lastSync=new Date();setSync("cloud","Sincronizado "+hhmm(lastSync))}catch(e){syncErr(e)}}
+function schedulePush(){if(!gist.token||!gist.id)return;clearTimeout(pushT);setSync("busy","Salvando…");pushT=setTimeout(push,1500)}
+async function push(){if(!gist.token||!gist.id)return;if(pushing){pendingPush=true;return}pushing=true;
+  try{setSync("busy","Sincronizando…");const r=await readRemote();if(merge(r)){mirror();softRender()}
+    await gh("/gists/"+gist.id,{method:"PATCH",body:JSON.stringify({files:{[GFILE]:{content:JSON.stringify(payload())}}})});
+    lastSync=new Date();setSync("cloud","Sincronizado "+hhmm(lastSync))}catch(e){syncErr(e)}
+  finally{pushing=false;if(pendingPush){pendingPush=false;schedulePush()}}}
+async function connectGist(token){
+  gist.token=(token||"").trim();if(!gist.token){toast("Cole o token primeiro");return}
+  setSync("busy","Conectando…");
+  try{const list=await gh("/gists?per_page=100");const found=(list||[]).find(g=>g.description===GDESC||(g.files&&g.files[GFILE]));
+    if(found)gist.id=found.id;else{const c=await gh("/gists",{method:"POST",body:JSON.stringify({description:GDESC,public:false,files:{[GFILE]:{content:JSON.stringify(payload())}}})});gist.id=c.id}
+    saveGistCfg();await push();toast(found?"Conectado: progresso dos aparelhos unido":"Sincronização ativada");softRender()}
+  catch(e){gist={token:"",id:""};saveGistCfg();syncErr(e);toast(e&&e.status===401?"Token inválido":"Não foi possível conectar");softRender()}}
+function disconnectGist(){gist={token:"",id:""};saveGistCfg();lastSync=null;setSync("local","Salvo só neste aparelho");toast("Este aparelho foi desconectado");softRender()}
+function initSync(){if(gist.token&&gist.id){pull()}else{setSync("local","Salvo só neste aparelho")}}
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")pull()});
+window.addEventListener("focus",()=>{if(!pushing)pull()});
+
 async function initDb(){
   const c=window.claude;
   if(!c||typeof c.use!=="function"){setSync("local","Salvo neste navegador");return}
@@ -549,7 +588,13 @@ function vProg(){
   <div class="card" style="margin-top:18px"><h3>Mapa de consistência</h3><p class="muted" style="margin:0 0 10px;font-size:13px">Cada quadrado é um dia. Quanto mais verde, mais do checklist foi feito.</p>${hm}</div>
   <div class="card" style="margin-top:18px"><h3>Ajuste de cronograma</h3><p class="muted" style="margin:0 0 10px;font-size:14px">Se você atrasar, informe quantos dias de estudo está atrás. O painel desloca os temas para frente, sem pular nada. Combine o ajuste no fechamento de sexta e leve-o também à conversa do briefing.</p>
   <div class="row"><button class="btn" data-act="off-">−1 dia</button><span class="mono" style="font-size:15px">Atraso atual: <b>${state.settings.offset||0}</b> dia(s)</span><button class="btn" data-act="off+">+1 dia</button></div></div>
-  <div class="card" style="margin-top:18px"><h3>Backup</h3><p class="muted" style="margin:0 0 10px;font-size:14px">${mode==="cloud"?"Seu progresso já fica salvo na nuvem deste painel.":"Seu progresso está salvo só neste navegador."} Você também pode copiar uma cópia de segurança ou restaurar uma.</p>
+  <div class="card" style="margin-top:18px" id="synccard"><h3>Sincronização entre aparelhos</h3>
+  ${gist.token&&gist.id?`<p style="margin:0 0 10px;font-size:14px">✅ Este aparelho está sincronizado pela sua conta do GitHub${lastSync?` · última sincronização às ${hhmm(lastSync)}`:""}. Marque em qualquer aparelho: o outro atualiza ao abrir ou voltar para o painel.</p>
+  <div class="row"><button class="btn primary" data-act="gh-sync">Sincronizar agora</button><button class="btn" data-act="gh-off">Desconectar este aparelho</button></div>`
+  :`<p class="muted" style="margin:0 0 10px;font-size:14px">Hoje o progresso fica só neste aparelho. Cole aqui um token do GitHub (permissão apenas “gist”) para guardar o progresso num arquivo privado da sua conta e ver as mesmas marcações no celular e no computador. Faça isso nos dois aparelhos, com o mesmo token.</p>
+  <div class="field"><label for="gh-token">Token do GitHub</label><input id="gh-token" type="password" autocomplete="off" placeholder="ghp_…"></div>
+  <button class="btn primary" data-act="gh-connect">Ativar sincronização</button>`}</div>
+  <div class="card" style="margin-top:18px"><h3>Backup</h3><p class="muted" style="margin:0 0 10px;font-size:14px">Uma cópia de segurança do progresso, para guardar ou restaurar.</p>
   <div class="row"><button class="btn" data-act="backup">Copiar backup</button><button class="btn" data-act="restore">Restaurar backup</button></div><div id="bk"></div></div>`;
 }
 function vTopicos(){
@@ -653,13 +698,13 @@ function copyText(text,boxId){
 /* ---------- events ---------- */
 document.addEventListener("change",e=>{
   const t=e.target;
-  if(t.matches('input[type=checkbox][data-item]')){const ds=dayState(t.dataset.day);ds.c=ds.c||{};if(t.checked)ds.c[t.dataset.item]=1;else delete ds.c[t.dataset.item];saveDay(t.dataset.day);const li=t.closest(".it");if(li){li.classList.toggle("done",t.checked);if(t.checked){li.classList.remove("pop");void li.offsetWidth;li.classList.add("pop")}}refreshDay(t.dataset.day,t);if(t.checked)toast("Feito ✓")}
+  if(t.matches('input[type=checkbox][data-item]')){const ds=dayState(t.dataset.day);ds.c=ds.c||{};if(t.checked)ds.c[t.dataset.item]=1;else delete ds.c[t.dataset.item];ds.t=ds.t||{};ds.t[t.dataset.item]=Date.now();saveDay(t.dataset.day);const li=t.closest(".it");if(li){li.classList.toggle("done",t.checked);if(t.checked){li.classList.remove("pop");void li.offsetWidth;li.classList.add("pop")}}refreshDay(t.dataset.day,t);if(t.checked)toast("Feito ✓")}
   if(t.matches('[data-act="calfilter"]')){calFilter=t.value;render()}
 });
 const inTimers={};
 document.addEventListener("input",e=>{
   const t=e.target;if(!t.dataset.field)return;const ds=dayState(t.dataset.day);
-  ds[t.dataset.field]=t.type==="number"?(t.value===""?"":Number(t.value)):t.value;
+  ds[t.dataset.field]=t.type==="number"?(t.value===""?"":Number(t.value)):t.value;ds.ft=ds.ft||{};ds.ft[t.dataset.field]=Date.now();
   saveDay(t.dataset.day);
 });
 document.addEventListener("click",e=>{
@@ -672,14 +717,17 @@ document.addEventListener("click",e=>{
   else if(a==="today"){const back=base>todayISO();viewDate=null;render();animate(back?"slide-l":"slide-r")}
   else if(a==="wprev"){viewDate=add(base,-7);render();animate("slide-l")}
   else if(a==="wnext"){viewDate=add(base,7);render();animate("slide-r")}
-  else if(a==="checkall"||a==="clearall"){const ds=dayState(base);ds.c=ds.c||{};allItems(base).forEach(i=>{if(a==="checkall")ds.c[i.id]=1;else delete ds.c[i.id]});saveDay(base);document.querySelectorAll(`input[type=checkbox][data-day="${base}"]`).forEach((cb,i)=>{cb.checked=a==="checkall";const li=cb.closest(".it");if(li){li.classList.toggle("done",cb.checked);if(cb.checked){setTimeout(()=>{li.classList.remove("pop");void li.offsetWidth;li.classList.add("pop")},i*25)}}});refreshDay(base,b)}
-  else if(a==="energia"){const ds=dayState(b.dataset.day);ds.energia=Number(b.dataset.v);saveDay(b.dataset.day);b.parentElement.querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed",String(x===b)))}
+  else if(a==="checkall"||a==="clearall"){const ds=dayState(base);ds.c=ds.c||{};ds.t=ds.t||{};const now=Date.now();allItems(base).forEach(i=>{if(a==="checkall")ds.c[i.id]=1;else delete ds.c[i.id];ds.t[i.id]=now});saveDay(base);document.querySelectorAll(`input[type=checkbox][data-day="${base}"]`).forEach((cb,i)=>{cb.checked=a==="checkall";const li=cb.closest(".it");if(li){li.classList.toggle("done",cb.checked);if(cb.checked){setTimeout(()=>{li.classList.remove("pop");void li.offsetWidth;li.classList.add("pop")},i*25)}}});refreshDay(base,b)}
+  else if(a==="energia"){const ds=dayState(b.dataset.day);ds.energia=Number(b.dataset.v);ds.ft=ds.ft||{};ds.ft.energia=Date.now();saveDay(b.dataset.day);b.parentElement.querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed",String(x===b)))}
   else if(a==="expand"){calOpen=!calOpen;document.querySelectorAll("details.day").forEach(d=>d.open=calOpen);b.textContent=calOpen?"Recolher tudo":"Abrir tudo"}
   else if(a==="gotoday"){const el=document.getElementById("d-"+todayISO());if(el){el.open=true;el.scrollIntoView({block:"start"})}else toast("Hoje está fora do cronograma")}
   else if(a==="lvl"){const id=b.dataset.t,v=Number(b.dataset.v);state.topics[id]=state.topics[id]===v?0:v;saveTopics();b.parentElement.querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed",String(Number(x.dataset.v)===state.topics[id])));const mi=id.split("-")[0],tops=DATA.mods[mi][4];const av=tops.reduce((s,_,ti)=>s+(state.topics[mi+"-"+ti]||0),0)/tops.length;const el=document.querySelector(`[data-tavg="${mi}"]`);if(el)el.textContent="média N"+av.toFixed(1).replace(".",",")}
   else if(a==="tfilter"){tFilter=!tFilter;render()}
   else if(a==="off+"||a==="off-"){state.settings.offset=Math.max(0,(state.settings.offset||0)+(a==="off+"?1:-1));saveSettings();render();window.scrollTo(0,sy);toast("Cronograma ajustado")}
   else if(a==="copyweek"){const box=document.getElementById("bk")||null;copyText(weekSummary(),"bk")}
+  else if(a==="gh-connect"){const v=(document.getElementById("gh-token")||{}).value;connectGist(v)}
+  else if(a==="gh-sync"){push()}
+  else if(a==="gh-off"){disconnectGist()}
   else if(a==="backup"){copyText(JSON.stringify(state),"bk")}
   else if(a==="restore"){const box=document.getElementById("bk");box.innerHTML=`<textarea class="copybox" id="rst" placeholder="Cole aqui o backup copiado antes"></textarea><button class="btn primary" data-act="dorestore" style="margin-top:8px">Restaurar agora</button>`}
   else if(a==="dorestore"){try{const s=JSON.parse(document.getElementById("rst").value);if(!s||typeof s!=="object"||!s.days)throw 0;state={days:s.days,topics:s.topics||{},settings:Object.assign({offset:0},s.settings||{})};Object.keys(state.days).forEach(d=>saveDay(d));saveTopics();saveSettings();render();toast("Backup restaurado")}catch(err){toast("Backup inválido")}}
@@ -691,6 +739,6 @@ setInterval(()=>{tick();updateNow()},30000);
 tick();
 const h0=location.hash.slice(1);view=VIEWS[h0]?h0:"hoje";
 render();animate("view-in");
-initDb();
+initSync();
 </script>
 </body></html>
