@@ -346,13 +346,15 @@ async function initDb(){
 }
 
 /* ---------- plan logic ---------- */
-const BASE=DATA.S.map(x=>x[0]);
-const EXTRA=(()=>{const out=[];let d=add(BASE[BASE.length-1],1);while(out.length<20){if(wd(d)<5&&!DATA.free[d])out.push(d);d=add(d,1)}return out})();
-const STUDY=[...BASE,...EXTRA];
+const STUDY=(()=>{const out=[];let d=PLAN_START;while(out.length<DATA.S.length+80){if(wd(d)<5&&!DATA.free[d])out.push(d);d=add(d,1)}return out})();
+function skips(){const s=state.settings.skip;return Array.isArray(s)?s:[]}
+let _effKey=null,_eff=[];
+function eff(){const k=skips().join(",");if(k!==_effKey){const set=new Set(skips());_eff=STUDY.filter(d=>!set.has(d));_effKey=k}return _eff}
+function lastLessonDate(){return eff()[DATA.S.length-1]}
+function viewEnd(){const l=lastLessonDate();return l&&l>VIEW_END?add(l,6-wd(l)):VIEW_END}
 function week(iso){if(iso<PLAN_START)return 0;if(iso<="2026-11-08")return 1;return Math.floor((P(iso)-P("2026-11-02"))/864e5/7)+1}
 function lesson(iso){
-  const i=STUDY.indexOf(iso);if(i<0)return null;
-  const k=i-(state.settings.offset||0);
+  const k=eff().indexOf(iso);
   if(k<0||k>=DATA.S.length)return null;
   const s=DATA.S[k];return {n:k+1,date:s[0],title:s[1],subs:s[2],ex:s[3],type:s[4]};
 }
@@ -360,6 +362,7 @@ function kind(iso){
   if(iso<PLAN_START)return "pre";
   if(DATA.free[iso])return "free";
   if(wd(iso)>=5)return "weekend";
+  if(skips().includes(iso))return "skip";
   if(lesson(iso))return "study";
   return "after";
 }
@@ -394,6 +397,10 @@ function plan(iso){
       it("set-pdf","Adicionar os PDFs (400Q, Interview Prep, CV) aos arquivos do projeto","","sis"),
       it("set-brief","Conferir se o briefing das 7:00 chegou no e-mail","","sis"),
       it("set-tec","Deixar pronta a abertura da conversa “Conhecimento Técnico — Semana 1”","","tec")]);
+    return G;
+  }
+  if(k==="skip"){
+    g("skip","Dia adiado","Sem estudo técnico hoje",null,null,[it("anki","Anki 10–15 min","Mantém a revisão em dia mesmo sem aula","sis"),it("brief","Ler o briefing (opcional)","","sis")]);
     return G;
   }
   if(k==="free"){
@@ -458,6 +465,7 @@ function plan(iso){
 function allItems(iso){return plan(iso).flatMap(g=>g.items)}
 function completion(iso){const items=allItems(iso);if(!items.length)return 0;const c=dayState(iso).c||{};return items.filter(i=>c[i.id]).length/items.length}
 function hasAny(iso){const s=state.days[iso];return s&&s.c&&Object.values(s.c).some(Boolean)}
+function k0(iso){return kind(iso)==="study"}
 function alertsFor(iso){
   const out=[], L=lesson(iso);
   if(L&&L.type==="mensal")out.push(["red","Hoje é dia de PROVA MENSAL (cumulativa)."]);
@@ -472,6 +480,7 @@ function alertsFor(iso){
   if(L&&/^(DRE no padrão|Ligações entre|Capital de giro)/.test(L.title))out.push(["green","Atenção: hoje a aula corrige erros do seu diagnóstico."]);
   if(L&&/^M&A estratégico/.test(L.title))out.push(["green","Atenção: hoje a aula corrige o erro do diagnóstico sobre comprador estratégico vs. financeiro."]);
   if(iso==="2026-12-30")out.push(["amber","A prova mensal de dezembro é hoje, quarta, porque a última sexta do mês (25/12) é feriado."]);
+  if(skips().length&&k0(iso))out.push(["amber",`Cronograma adiado em ${skips().length} dia(s) útil(eis): as provas também andaram. Fim previsto: ${fmt(lastLessonDate())}.`]);
   if(iso<"2027-01-04")out.push(["green","Se abrir um programa de nível A, candidate-se na hora, mesmo antes da Onda 1."]);
   return out;
 }
@@ -506,8 +515,9 @@ function vHoje(){
   const iso=viewDate||todayISO(), k=kind(iso), L=lesson(iso), w=week(iso), p=pct(completion(iso)), ds=dayState(iso);
   const pre=iso<PLAN_START?Math.round((P(PLAN_START)-P(iso))/864e5):0;
   let themeHTML="";
-  if(k==="study")themeHTML=`<div class="theme"><div class="row">${typeChip(L)}<span class="mono">Semana ${w} · Dia ${L.n} de ${DATA.S.length}</span></div><div class="t">${esc(L.title)}</div><ul>${L.subs.map(s=>`<li>${esc(s)}</li>`).join("")}</ul><p class="muted" style="margin:8px 0 0"><b>Exercícios:</b> ${esc(L.ex)}</p></div>`;
+  if(k==="study")themeHTML=`<div class="theme"><div class="row">${typeChip(L)}<span class="mono">Semana ${w} · Dia ${L.n} de ${DATA.S.length}</span></div><div class="t">${esc(L.title)}</div><ul>${L.subs.map(s=>`<li>${esc(s)}</li>`).join("")}</ul><p class="muted" style="margin:8px 0 0"><b>Exercícios:</b> ${esc(L.ex)}</p><div class="row" style="margin-top:12px"><button class="btn ghost" data-act="skip" data-day="${iso}" title="Empurra este dia e todos os seguintes 1 dia útil para a frente">Não vou estudar neste dia → adiar</button></div></div>`;
   else if(k==="pre")themeHTML=`<div class="theme"><div class="t">O plano começa em ${pre} dia${pre>1?"s":""}</div><p class="muted" style="margin:0">Sexta, 30/10: Dia 1 — Módulo 0, o que é Investment Banking. Use hoje para terminar a configuração abaixo.</p></div>`;
+  else if(k==="skip")themeHTML=`<div class="theme" style="border-left-color:var(--amber)"><div class="row"><span class="chip free">Dia adiado</span></div><div class="t">Sem estudo técnico hoje</div><p class="muted" style="margin:0 0 10px">A aula prevista e todo o cronograma seguinte andaram 1 dia útil para a frente.</p><button class="btn" data-act="unskip" data-day="${iso}">Desfazer: vou estudar neste dia</button></div>`;
   else if(k==="free")themeHTML=`<div class="theme"><div class="t">${esc(DATA.free[iso])}</div><p class="muted" style="margin:0">Descanse. Só o Anki continua.</p></div>`;
   else if(k==="weekend")themeHTML=`<div class="theme"><div class="t">Fim de semana</div><p class="muted" style="margin:0">Faculdade e revisão leve. ${wd(iso)===6?"Próxima semana: "+esc(DATA.wgoal[week(add(iso,1))]||""):""}</p></div>`;
   else themeHTML=`<div class="theme"><div class="t">Depois do cronograma de estudo</div><p class="muted" style="margin:0">Foco nos processos seletivos. O plano de março sai do fechamento de 26/2.</p></div>`;
@@ -545,15 +555,15 @@ function vSemana(){
 }
 let calFilter="todos", calOpen=false;
 function vCal(){
-  const weeks={};let d=PLAN_START;while(d<=VIEW_END){(weeks[week(d)]=weeks[week(d)]||[]).push(d);d=add(d,1)}
+  const weeks={};let d=PLAN_START;const VE=viewEnd();while(d<=VE){(weeks[week(d)]=weeks[week(d)]||[]).push(d);d=add(d,1)}
   const t=todayISO();
   const pass=dd=>{const L=lesson(dd),k=kind(dd);if(calFilter==="todos")return true;if(calFilter==="estudo")return k==="study";if(calFilter==="provas")return L&&(L.type==="prova"||L.type==="mensal");if(calFilter==="pendentes")return k==="study"&&dd<=t&&completion(dd)<1;return true};
   return `<div class="sechead"><div><h2>Calendário completo</h2><p class="muted" style="margin:4px 0 0">Todos os dias de 30/10 a 28/02, com o checklist de cada um. Marque aqui ou na aba Hoje: é o mesmo registro.</p></div></div>
   <div class="toolbar"><button class="btn primary" data-act="expand">${calOpen?"Recolher tudo":"Abrir tudo"}</button><button class="btn" data-act="gotoday">Ir para hoje</button>
   <label class="muted" for="calf" style="font-size:13px">Mostrar</label><select id="calf" data-act="calfilter"><option value="todos" ${calFilter==="todos"?"selected":""}>Todos os dias</option><option value="estudo" ${calFilter==="estudo"?"selected":""}>Só dias de estudo</option><option value="provas" ${calFilter==="provas"?"selected":""}>Só provas</option><option value="pendentes" ${calFilter==="pendentes"?"selected":""}>Dias passados incompletos</option></select></div>
   ${Object.entries(weeks).map(([w,ds])=>{const vis=ds.filter(pass);if(!vis.length)return"";return `<section class="wblock"><h3>Semana ${w} <span class="mono" style="color:var(--muted)">${fmt(ds[0])}–${fmt(ds[ds.length-1])}</span> <span class="muted" style="font-family:var(--body);font-size:14px;font-weight:500">${esc(DATA.wgoal[w]||"")}</span></h3>
-  ${vis.map(dd=>{const L=lesson(dd),k=kind(dd),c=pct(completion(dd));const title=L?L.title:k==="free"?DATA.free[dd]:k==="weekend"?"Fim de semana — faculdade + Anki":"—";
-   return `<details class="day ${dd===t?"is-today":""}" id="d-${dd}" ${calOpen||dd===t?"open":""}><summary><span class="mono">${WDS[wd(dd)]} ${fmt(dd)}</span><span class="sum-t">${typeChip(L)} ${esc(title)}</span><span class="bar"><i data-bar="${dd}" style="width:${c}%"></i></span></summary><div class="body">${L?`<p class="muted" style="margin:8px 0">${esc(L.subs.join(" · "))}</p>`:""}${groupsHTML(dd,false)}</div></details>`}).join("")}</section>`}).join("")}`;
+  ${vis.map(dd=>{const L=lesson(dd),k=kind(dd),c=pct(completion(dd));const title=L?L.title:k==="skip"?"Dia adiado — sem aula":k==="free"?DATA.free[dd]:k==="weekend"?"Fim de semana — faculdade + Anki":"—";
+   return `<details class="day ${dd===t?"is-today":""}" id="d-${dd}" ${calOpen||dd===t?"open":""}><summary><span class="mono">${WDS[wd(dd)]} ${fmt(dd)}</span><span class="sum-t">${typeChip(L)} ${esc(title)}</span><span class="bar"><i data-bar="${dd}" style="width:${c}%"></i></span></summary><div class="body">${L?`<p class="muted" style="margin:8px 0">${esc(L.subs.join(" · "))}</p>`:""}${k==="study"?`<button class="btn ghost" style="margin-bottom:8px" data-act="skip" data-day="${dd}">Não vou estudar neste dia → adiar</button>`:k==="skip"?`<button class="btn ghost" style="margin-bottom:8px" data-act="unskip" data-day="${dd}">Desfazer adiamento</button>`:""}${groupsHTML(dd,false)}</div></details>`}).join("")}</section>`}).join("")}`;
 }
 function streak(){let n=0,d=todayISO();if(completion(d)<.8)d=add(d,-1);while(d>=PLAN_START&&completion(d)>=.8){n++;d=add(d,-1)}return n}
 function vProg(){
@@ -566,7 +576,7 @@ function vProg(){
   const hrs=Object.values(state.days).reduce((a,s)=>a+(+s.horas||0),0);
   // heatmap
   let hm=`<div class="heatwrap"><div class="heat"><span></span>${["S","T","Q","Q","S","S","D"].map(x=>`<span class="wl">${x}</span>`).join("")}`;
-  let d=VIEW_START,lastM=-1;while(d<=VIEW_END){const m=P(d).getMonth();hm+=`<span class="wl">${m!==lastM?MONTHS[m]:""}</span>`;lastM=m;for(let i=0;i<7;i++){const x=add(d,i);const c=completion(x);const cls=x>t?"fut":c>=.8?"l3":c>=.4?"l2":c>0?"l1":"";hm+=`<span class="c ${cls} ${x===t?"today":""}" title="${WDN[i]} ${fmt(x)} · ${pct(c)}%"></span>`}d=add(d,7)}hm+="</div></div>";
+  let d=VIEW_START,lastM=-1;const VE2=viewEnd();while(d<=VE2){const m=P(d).getMonth();hm+=`<span class="wl">${m!==lastM?MONTHS[m]:""}</span>`;lastM=m;for(let i=0;i<7;i++){const x=add(d,i);const c=completion(x);const cls=x>t?"fut":c>=.8?"l3":c>=.4?"l2":c>0?"l1":"";hm+=`<span class="c ${cls} ${x===t?"today":""}" title="${WDN[i]} ${fmt(x)} · ${pct(c)}%"></span>`}d=add(d,7)}hm+="</div></div>";
   // chart
   const W=Math.max(560,provas.length*44+60),H=220,bw=26;
   let svg=`<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Notas das provas"><g font-family="JetBrains Mono, monospace" font-size="10" fill="var(--muted)">`;
@@ -586,8 +596,8 @@ function vProg(){
   <div class="grid2"><div class="card"><h3>Notas das provas</h3><p class="muted" style="margin:0 0 8px;font-size:13px">Verde: 80% ou mais (avança) · Âmbar: 65–79% (reforço) · Vermelho: abaixo de 65% (repete). S = semanal, M = mensal.</p><div class="chartwrap">${svg}</div></div>
   <div class="card"><h3>Módulos</h3><div class="mods">${mods.map(([c,nm,v])=>`<div class="m"><span>${esc(c)} · ${esc(nm)}</span><span class="bar"><i style="width:${pct(v)}%"></i></span><span class="mono">${pct(v)}%</span></div>`).join("")}</div></div></div>
   <div class="card" style="margin-top:18px"><h3>Mapa de consistência</h3><p class="muted" style="margin:0 0 10px;font-size:13px">Cada quadrado é um dia. Quanto mais verde, mais do checklist foi feito.</p>${hm}</div>
-  <div class="card" style="margin-top:18px"><h3>Ajuste de cronograma</h3><p class="muted" style="margin:0 0 10px;font-size:14px">Se você atrasar, informe quantos dias de estudo está atrás. O painel desloca os temas para frente, sem pular nada. Combine o ajuste no fechamento de sexta e leve-o também à conversa do briefing.</p>
-  <div class="row"><button class="btn" data-act="off-">−1 dia</button><span class="mono" style="font-size:15px">Atraso atual: <b>${state.settings.offset||0}</b> dia(s)</span><button class="btn" data-act="off+">+1 dia</button></div></div>
+  <div class="card" style="margin-top:18px"><h3>Dias adiados</h3><p class="muted" style="margin:0 0 10px;font-size:14px">Na aba Hoje (ou em qualquer dia do Calendário), use “Não vou estudar neste dia → adiar”. Aquele dia vira dia sem aula e todo o cronograma seguinte anda 1 dia útil para a frente, provas incluídas. Desfazer traz tudo de volta. Os dias que já passaram não mudam.</p>
+  ${skips().length?`<ul class="upc">${skips().slice().sort().map(d=>`<li><span class="mono">${WDS[wd(d)]} ${fmt(d)}</span><span style="flex:1">Dia adiado</span><button class="btn ghost" data-act="unskip" data-day="${d}">Desfazer</button></li>`).join("")}</ul><p style="margin:10px 0 0;font-size:14px"><b>Fim do cronograma agora:</b> ${fmtLong(lastLessonDate())} (${skips().length} dia${skips().length>1?"s":""} útil${skips().length>1?"eis":""} depois do previsto). Lembre de avisar a conversa do briefing no fechamento de sexta.</p>`:`<p style="margin:0;font-size:14px">Nenhum dia adiado. O cronograma termina em ${fmtLong(lastLessonDate())}.</p>`}</div>
   <div class="card" style="margin-top:18px" id="synccard"><h3>Sincronização entre aparelhos</h3>
   ${gist.token&&gist.id?`<p style="margin:0 0 10px;font-size:14px">✅ Este aparelho está sincronizado pela sua conta do GitHub${lastSync?` · última sincronização às ${hhmm(lastSync)}`:""}. Marque em qualquer aparelho: o outro atualiza ao abrir ou voltar para o painel.</p>
   <div class="row"><button class="btn primary" data-act="gh-sync">Sincronizar agora</button><button class="btn" data-act="gh-off">Desconectar este aparelho</button></div>`
@@ -687,7 +697,7 @@ function weekSummary(){
   ds.forEach(d=>{const k=kind(d),L=lesson(d),st=dayState(d);if(k==="study"){s+=`${WDS[wd(d)]} ${fmt(d)} · ${L.title} · ${pct(completion(d))}% do checklist`;if(st.nota!==undefined&&st.nota!=="")s+=` · nota ${st.nota}%`;if(st.horas)s+=` · ${st.horas}h`;if(st.energia)s+=` · energia ${st.energia}/5`;s+="\n";const c=st.c||{};const miss=allItems(d).filter(i=>!c[i.id]).map(i=>i.lb);if(miss.length&&d<=todayISO())s+=`   Não feito: ${miss.join("; ")}\n`;if(st.notas)s+=`   Anotações: ${st.notas.replace(/\n/g," / ")}\n`}});
   const low=[];DATA.mods.forEach((m,mi)=>m[4].forEach((tp,ti)=>{const v=state.topics[`${mi}-${ti}`];if(v&&v<4)low.push(`${tp} (N${v})`)}));
   if(low.length)s+=`\nTópicos abaixo de N4: ${low.slice(0,15).join("; ")}\n`;
-  s+=`\nAtraso no cronograma: ${state.settings.offset||0} dia(s)\n`;
+  s+=`\nDias adiados: ${skips().length?skips().map(fmt).join(", "):"nenhum"} · fim do cronograma: ${fmt(lastLessonDate())}\n`;
   return s;
 }
 function copyText(text,boxId){
@@ -723,7 +733,7 @@ document.addEventListener("click",e=>{
   else if(a==="gotoday"){const el=document.getElementById("d-"+todayISO());if(el){el.open=true;el.scrollIntoView({block:"start"})}else toast("Hoje está fora do cronograma")}
   else if(a==="lvl"){const id=b.dataset.t,v=Number(b.dataset.v);state.topics[id]=state.topics[id]===v?0:v;saveTopics();b.parentElement.querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed",String(Number(x.dataset.v)===state.topics[id])));const mi=id.split("-")[0],tops=DATA.mods[mi][4];const av=tops.reduce((s,_,ti)=>s+(state.topics[mi+"-"+ti]||0),0)/tops.length;const el=document.querySelector(`[data-tavg="${mi}"]`);if(el)el.textContent="média N"+av.toFixed(1).replace(".",",")}
   else if(a==="tfilter"){tFilter=!tFilter;render()}
-  else if(a==="off+"||a==="off-"){state.settings.offset=Math.max(0,(state.settings.offset||0)+(a==="off+"?1:-1));saveSettings();render();window.scrollTo(0,sy);toast("Cronograma ajustado")}
+  else if(a==="skip"||a==="unskip"){const d=b.dataset.day;let s=skips().slice();if(a==="skip"){if(!s.includes(d))s.push(d)}else s=s.filter(x=>x!==d);state.settings.skip=s;saveSettings();render();window.scrollTo(0,sy);toast(a==="skip"?"Dia adiado: o cronograma andou 1 dia útil":"Desfeito: o cronograma voltou 1 dia útil")}
   else if(a==="copyweek"){const box=document.getElementById("bk")||null;copyText(weekSummary(),"bk")}
   else if(a==="gh-connect"){const v=(document.getElementById("gh-token")||{}).value;connectGist(v)}
   else if(a==="gh-sync"){push()}
