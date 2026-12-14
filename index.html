@@ -60,7 +60,7 @@ h3{font-family:var(--display);font-size:18px;margin:0 0 8px;color:var(--forest)}
 .bar{height:8px;background:var(--mint2);border-radius:99px;overflow:hidden;border:1px solid var(--line)}
 .bar>i{display:block;height:100%;background:linear-gradient(90deg,var(--green),var(--emerald));border-radius:99px}
 .grid2{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:18px;align-items:start}
-@media (max-width:900px){.grid2{grid-template-columns:1fr}}
+@media (max-width:900px){.grid2{grid-template-columns:minmax(0,1fr)}}
 /* HOJE */
 .dayhead{display:flex;justify-content:space-between;gap:14px;align-items:flex-end;flex-wrap:wrap;margin-bottom:14px}
 .dayhead .kick{font:500 12px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
@@ -237,6 +237,49 @@ details.day>summary:hover{background:var(--mint2)}
 @keyframes burst{0%{transform:translate(0,0) rotate(0) scale(1);opacity:1}100%{transform:translate(var(--x),var(--y)) rotate(var(--r)) scale(.4);opacity:0}}
 @keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(24,160,88,.45)}50%{box-shadow:0 0 0 6px rgba(24,160,88,0)}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+/* CELULAR (até 700px): o layout do computador não muda */
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+@media (max-width:700px){
+  .top-in{padding-block:8px 0}
+  .brand{gap:2px 10px}
+  .brand h1{font-size:17px}
+  .brand .meta{font-size:11px;gap:8px}
+  .tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin-top:8px;padding-bottom:8px;overflow:visible}
+  .tab{padding:7px 0;border-radius:8px;font-size:12px;letter-spacing:-.01em;text-align:center;overflow:hidden;text-overflow:ellipsis;background:rgba(255,255,255,.07)}
+  .tab[aria-current="page"]{background:var(--bg)}
+  main{padding-block:14px 48px}
+  h2{font-size:22px}
+  .dayhead{margin-bottom:10px}
+  input,select,textarea{font-size:16px!important}
+  .btn{padding:8px 12px}
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}
+  .kpi{padding:12px}
+  .kpi .v{font-size:24px}
+  .kpi .l{font-size:12px}
+  .dayg{display:flex;flex-direction:column;align-items:stretch;gap:0}
+  .dayg>.dmain,.dayg>.side{display:contents}
+  .dayg .theme{order:1}
+  .dayg .c-prog{order:2}
+  .dayg .c-av{order:3}
+  .dayg .group{order:4}
+  .dayg .c-reg{order:5;margin-top:4px}
+  .dayg .c-prox{order:6}
+  .dayg .side .card{margin-bottom:12px}
+  .theme{padding:14px;margin-bottom:12px}
+  .theme .t{font-size:19px}
+  .gh{flex-wrap:wrap;padding:8px 12px;row-gap:2px}
+  .gh b{flex:1 1 auto}
+  .gh>.row{margin-left:auto}
+  .items{padding:4px 6px}
+  .it{padding:8px 4px}
+  .ring{width:64px;height:64px}
+  .ring b{width:50px;height:50px;font-size:16px}
+  table.t{display:block;overflow-x:auto;font-size:13px}
+  table.t th,table.t td{padding:6px 7px}
+  .upc .mono{min-width:50px}
+  main{overflow-wrap:break-word}
+}
+@media (max-width:340px){.tab{font-size:10.5px;letter-spacing:-.02em}}
 </style>
 
 <header class="top"><div class="top-in">
@@ -358,18 +401,33 @@ async function initDb(){
 /* ---------- plan logic ---------- */
 const STUDY=(()=>{const out=[];let d=PLAN_START;while(out.length<DATA.S.length+80){if((wd(d)<5||(DATA.sat||[]).includes(d))&&!DATA.free[d])out.push(d);d=add(d,1)}return out})();
 function skips(){const s=state.settings.skip;return Array.isArray(s)?s:[]}
+function advs(){const s=state.settings.adv;return Array.isArray(s)?s:[]}
+const STUDYSET=new Set(STUDY);
+const isAdvRest=iso=>advs().includes(iso)&&!STUDYSET.has(iso);
+const isAdvDup=iso=>advs().includes(iso)&&STUDYSET.has(iso);
 let _effKey=null,_eff=[];
-function eff(){const k=skips().join(",");if(k!==_effKey){const set=new Set(skips());_eff=STUDY.filter(d=>!set.has(d));_effKey=k}return _eff}
+function eff(){const k=skips().join(",")+"|"+advs().join(",");if(k!==_effKey){const set=new Set(skips());const base=STUDY.filter(d=>!set.has(d));const extra=advs().filter(d=>d>=PLAN_START&&(STUDYSET.has(d)?!set.has(d):true));_eff=base.concat(extra).sort();_effKey=k}return _eff}
+function studyDays(){return [...new Set(eff().slice(0,DATA.S.length))]}
 function lastLessonDate(){return eff()[DATA.S.length-1]}
 function viewEnd(){const l=lastLessonDate();return l&&l>VIEW_END?add(l,6-wd(l)):VIEW_END}
 function week(iso){if(iso<PLAN_START)return 0;if(iso<="2026-11-08")return 1;return Math.floor((P(iso)-P("2026-11-02"))/864e5/7)+1}
+function mkLesson(k){const s=DATA.S[k];return {n:k+1,date:s[0],title:s[1],subs:s[2],ex:s[3],type:s[4]}}
 function lesson(iso){
   const k=eff().indexOf(iso);
   if(k<0||k>=DATA.S.length)return null;
-  const s=DATA.S[k];return {n:k+1,date:s[0],title:s[1],subs:s[2],ex:s[3],type:s[4]};
+  return mkLesson(k);
 }
+function lessonsOf(iso){const E=eff(),out=[];for(let i=0;i<E.length&&i<DATA.S.length;i++)if(E[i]===iso)out.push(mkLesson(i));return out}
+function ltitle(iso){return lessonsOf(iso).map(L=>L.title).join(" + ")}
+function lessonDone(n){const E=eff(),d=E[n-1];if(!d)return false;const c=dayState(d).c||{};const second=n>=2&&E[n-2]===d;return !!(second?(c.xb1&&c.xb2):(c.b1&&c.b2))}
+function nextAfterRest(iso){const E=eff();const i=E.findIndex(d=>d>iso);return i>=0&&i<DATA.S.length?mkLesson(i):null}
+function canAdv(iso){if(iso<PLAN_START||advs().includes(iso))return false;const k=kind(iso);let N=null;
+  if(k==="study"){const ls=lessonsOf(iso);if(ls.length!==1)return false;const n=ls[0].n;N=n<DATA.S.length?mkLesson(n):null}
+  else if(k==="weekend"||k==="free")N=nextAfterRest(iso);
+  return !!N&&N.type!=="prova"&&N.type!=="mensal"}
 function kind(iso){
   if(iso<PLAN_START)return "pre";
+  if(isAdvRest(iso)&&lesson(iso))return "study";
   if(DATA.free[iso])return "free";
   if(wd(iso)>=5&&!(DATA.sat||[]).includes(iso))return "weekend";
   if(skips().includes(iso))return "skip";
@@ -398,9 +456,10 @@ function frente(iso){
   return null;
 }
 function modStartK(k){if(k<=0||k>=DATA.S.length)return false;const T=t=>t==="prova"||t==="mensal";if(T(DATA.S[k][4]))return false;let j=k-1;while(j>=0&&T(DATA.S[j][4]))j--;return j>=0&&DATA.modOf[j]!==DATA.modOf[k]}
-function modStart(iso){return modStartK(eff().indexOf(iso))}
-function modEndNext(iso){const k=eff().indexOf(iso);return k>=0&&modStartK(k+1)?DATA.modOf[k+1]:null}
-function firstStudyOfWeek(iso){const w=week(iso);return STUDY.find(d=>week(d)===w&&kind(d)==="study")===iso}
+function modStartIdx(iso){const E=eff();for(let i=0;i<E.length&&i<DATA.S.length;i++)if(E[i]===iso&&modStartK(i))return i;return -1}
+function modStart(iso){return modStartIdx(iso)>=0}
+function modEndNext(iso){const k=eff().lastIndexOf(iso);return k>=0&&modStartK(k+1)?DATA.modOf[k+1]:null}
+function firstStudyOfWeek(iso){const w=week(iso);return studyDays().find(d=>week(d)===w)===iso}
 function provaNum(iso){const l=lesson(iso);return l&&(l.type==="prova"||l.type==="mensal")}
 /* checklist generator: groups of items with stable ids */
 function plan(iso){
@@ -454,7 +513,7 @@ function plan(iso){
     g("fk",fin?"08:00–09:00":"08:00–08:50","Reforço FK — Fundamentos de Contabilidade",480,fin?540:530,fi);
   }
   const b1=[];
-  if(modStart(iso))b1.push(it("open","Abrir a conversa “Conhecimento Técnico — Módulo "+DATA.modOf[eff().indexOf(iso)]+"”","Colar: prompt base + manual + bloco “ESTADO PARA CONTINUAR” (gerado ontem) + o comando do dia","tec"));
+  if(modStart(iso))b1.push(it("open","Abrir a conversa “Conhecimento Técnico — Módulo "+DATA.modOf[modStartIdx(iso)]+"”","Colar: prompt base + manual + bloco “ESTADO PARA CONTINUAR” (gerado ontem) + o comando do dia","tec"));
   const nextMod=modEndNext(iso), estadoIt=nextMod!==null?it("estado","Último dia do módulo: pedir o “ESTADO PARA TROCA DE CHAT” no chat técnico","Guardar o bloco para abrir a conversa do Módulo "+nextMod+" no próximo dia de aula","tec"):null;
   if(isMensal)b1.push(it("b1","Prova mensal (cerca de 2h, cumulativa)",L.title,"tec"));
   else if(isTest)b1.push(it("b1","Revisão da semana",L.title,"tec"));
@@ -467,7 +526,9 @@ function plan(iso){
   if(isTest)b2.push(it("nota","Registrar a nota da prova neste painel","Campo “Nota da prova” ao lado","sis"));
   b2.push(it("ankiimp","14:25 · Importar os cartões do dia no Anki (Técnico + Inglês)","Conferir a pré-visualização antes de importar","sis"));
   g("b2","12:30–14:30","Bloco 2 — "+(isTest?"Prova":"Exercícios"),750,870,b2);
-  if(w===5){g("sat","Tarde","Sábado de aula (férias): resto do dia livre",900,960,[it("anki3","Anki — 20 min","Sem conta de cabeça, inglês, entrevista ou frente no sábado","sis")].concat(estadoIt?[estadoIt]:[]));return G;}
+  const L2=lessonsOf(iso)[1];
+  if(L2){const FK2=DATA.fk[String(L2.n)];const xi=[it("xb1","Aula adiantada: "+L2.title,"Escrever “Dia "+L2.n+" — Bloco 1” na conversa técnica","tec"),it("xb2","Exercícios da aula adiantada",L2.ex,"tec")];if(FK2&&FK2[2]!=="final")FK2[0].forEach((x,i)=>xi.push(it("fkx"+i,"(opcional) FK: "+x,"Aula FK que acompanhava a aula adiantada","tec")));g("bx","Extra","Aula adiantada — Dia "+L2.n,null,null,xi)}
+  if(w>=5||DATA.free[iso]){g("sat","Tarde",isAdvRest(iso)?"Dia de descanso usado para estudar: resto do dia livre":"Sábado de aula (férias): resto do dia livre",900,960,[it("anki3","Anki — 20 min","Sem conta de cabeça, inglês, entrevista ou frente no sábado","sis")].concat(estadoIt?[estadoIt]:[]));return G;}
   g("gym","14:30–16:00","Academia",870,960,[it("gym","Academia","","base")]);
   const b3=[];
   if(w===4&&iso>="2026-12-11"){b3.push(it("anki3","Anki — 20 min","","sis"),it("sim","Simulado de entrevista — 40 min","Conversa de Entrevistas","ent"))}
@@ -522,7 +583,7 @@ function alertsFor(iso){
   const hot=appsList().filter(a=>APP_HOT.includes(a.status));if(hot.length&&iso===todayISO())out.push(["green",`Processos em fase de teste ou entrevista: ${hot.map(a=>a.empresa+" ("+a.status+")").join(", ")}. Leve-os à conversa de Entrevistas.`]);
   if(L&&/^(DRE no padrão|Ligações entre|Capital de giro)/.test(L.title))out.push(["green","Atenção: hoje a aula corrige erros do seu diagnóstico."]);
   if(L&&/^M&A estratégico/.test(L.title))out.push(["green","Atenção: hoje a aula corrige o erro do diagnóstico sobre comprador estratégico vs. financeiro."]);
-  {const ex=skips().filter(d=>d>"2026-11-30");if(ex.length&&k0(iso))out.push(["amber",`Cronograma adiado em mais ${ex.length} dia(s) útil(eis) depois do replanejamento de 1/12: as provas também andaram. Fim previsto: ${fmt(lastLessonDate())}.`])}
+  {const net=skips().filter(d=>d>"2026-11-30").length-advs().length;if(net&&k0(iso))out.push(["amber",`Cronograma ${net>0?"adiado":"adiantado"} em ${Math.abs(net)} dia(s) de estudo depois do replanejamento de 1/12 (adiamentos menos adiantamentos): as provas também andaram. Fim previsto: ${fmt(lastLessonDate())}.`])}
   if(iso<"2027-01-11")out.push(["green","Se abrir um programa de nível A, candidate-se na hora, mesmo antes da Onda 1."]);
   return out;
 }
@@ -558,27 +619,27 @@ function vHoje(){
   const iso=viewDate||todayISO(), k=kind(iso), L=lesson(iso), w=week(iso), p=pct(completion(iso)), ds=dayState(iso);
   const pre=iso<PLAN_START?Math.round((P(PLAN_START)-P(iso))/864e5):0;
   let themeHTML="";
-  if(k==="study")themeHTML=`<div class="theme"><div class="row">${typeChip(L)}<span class="mono">Semana ${w} · Dia ${L.n} de ${DATA.S.length}</span></div><div class="t">${esc(L.title)}</div><ul>${L.subs.map(s=>`<li>${esc(s)}</li>`).join("")}</ul><p class="muted" style="margin:8px 0 0"><b>Exercícios:</b> ${esc(L.ex)}</p><div class="row" style="margin-top:12px"><button class="btn ghost" data-act="skip" data-day="${iso}" title="Empurra este dia e todos os seguintes 1 dia útil para a frente">Não vou estudar neste dia → adiar</button></div></div>`;
+  if(k==="study")themeHTML=`<div class="theme"><div class="row">${typeChip(L)}<span class="mono">Semana ${w} · Dia ${lessonsOf(iso).map(x=>x.n).join(" e ")} de ${DATA.S.length}</span></div><div class="t">${esc(L.title)}</div><ul>${L.subs.map(s=>`<li>${esc(s)}</li>`).join("")}</ul><p class="muted" style="margin:8px 0 0"><b>Exercícios:</b> ${esc(L.ex)}</p>${lessonsOf(iso)[1]?(L2=>`<div class="t" style="margin-top:14px">+ Aula adiantada · Dia ${L2.n}: ${esc(L2.title)}</div><ul>${L2.subs.map(s=>`<li>${esc(s)}</li>`).join("")}</ul><p class="muted" style="margin:8px 0 0"><b>Exercícios:</b> ${esc(L2.ex)}</p>`)(lessonsOf(iso)[1]):""}<div class="row" style="margin-top:12px">${advs().includes(iso)?`<span class="chip free">${isAdvRest(iso)?"Dia de descanso usado para estudar":"Dia adiantado"}</span><button class="btn ghost" data-act="unadv" data-day="${iso}">Desfazer adiantamento</button>`:`<button class="btn ghost" data-act="skip" data-day="${iso}" title="Empurra este dia e todos os seguintes 1 dia útil para a frente">Não vou estudar neste dia → adiar</button>${canAdv(iso)?`<button class="btn ghost" data-act="adv" data-day="${iso}" title="Puxa a próxima aula para este dia: o cronograma seguinte anda 1 dia de estudo para trás, provas incluídas">${k==="study"?"Fiz também a próxima aula neste dia → adiantar":"Estudei neste dia de descanso → adiantar"}</button>`:""}`}</div></div>`;
   else if(k==="pre")themeHTML=`<div class="theme"><div class="t">O plano começa em ${pre} dia${pre>1?"s":""}</div><p class="muted" style="margin:0">Sexta, 30/10: Dia 1 — Módulo 0, o que é Investment Banking. Use hoje para terminar a configuração abaixo.</p></div>`;
   else if(k==="skip")themeHTML=`<div class="theme" style="border-left-color:var(--amber)"><div class="row"><span class="chip free">Dia adiado</span></div><div class="t">Sem estudo técnico hoje</div><p class="muted" style="margin:0 0 10px">A aula prevista e todo o cronograma seguinte andaram 1 dia útil para a frente.</p><button class="btn" data-act="unskip" data-day="${iso}">Desfazer: vou estudar neste dia</button></div>`;
-  else if(k==="free")themeHTML=`<div class="theme"><div class="t">${esc(DATA.free[iso])}</div><p class="muted" style="margin:0">Descanse. Só o Anki continua.</p></div>`;
-  else if(k==="weekend")themeHTML=`<div class="theme"><div class="t">Fim de semana</div><p class="muted" style="margin:0">${inTrip(iso)?"Viagem: só Anki no celular.":onVac(iso)?"Férias: Anki, descanso e, no sábado, revisão opcional.":"Faculdade e revisão leve."} ${wd(iso)===6?"Próxima semana: "+esc(wgoal(week(add(iso,1)))):""}</p></div>`;
+  else if(k==="free")themeHTML=`<div class="theme"><div class="t">${esc(DATA.free[iso])}</div><p class="muted" style="margin:0">Descanse. Só o Anki continua.</p>${canAdv(iso)?`<div class="row" style="margin-top:12px">${canAdv(iso)?`<button class="btn ghost" data-act="adv" data-day="${iso}" title="Puxa a próxima aula para este dia: o cronograma seguinte anda 1 dia de estudo para trás, provas incluídas">${k==="study"?"Fiz também a próxima aula neste dia → adiantar":"Estudei neste dia de descanso → adiantar"}</button>`:""}</div>`:""}</div>`;
+  else if(k==="weekend")themeHTML=`<div class="theme"><div class="t">Fim de semana</div><p class="muted" style="margin:0">${inTrip(iso)?"Viagem: só Anki no celular.":onVac(iso)?"Férias: Anki, descanso e, no sábado, revisão opcional.":"Faculdade e revisão leve."} ${wd(iso)===6?"Próxima semana: "+esc(wgoal(week(add(iso,1)))):""}</p>${canAdv(iso)?`<div class="row" style="margin-top:12px">${canAdv(iso)?`<button class="btn ghost" data-act="adv" data-day="${iso}" title="Puxa a próxima aula para este dia: o cronograma seguinte anda 1 dia de estudo para trás, provas incluídas">${k==="study"?"Fiz também a próxima aula neste dia → adiantar":"Estudei neste dia de descanso → adiantar"}</button>`:""}</div>`:""}</div>`;
   else themeHTML=`<div class="theme"><div class="t">Depois do cronograma de estudo</div><p class="muted" style="margin:0">Foco nos processos seletivos. O plano de março sai do fechamento de 26/2.</p></div>`;
   const al=alertsFor(iso).map(([c,t])=>`<div class="alert ${c}">${esc(t)}</div>`).join("");
   const up=upcoming(iso,7);
   const prov=provaNum(iso)?`<div class="field"><label for="f-nota">Nota da prova (%)</label><input id="f-nota" type="number" min="0" max="100" inputmode="numeric" data-field="nota" data-day="${iso}" value="${ds.nota??""}" placeholder="ex.: 82"></div>`:"";
   return `<div class="dayhead"><div><div class="kick">${w?`Semana ${w}`:"Antes do início"}${iso===todayISO()?" · hoje":""}</div><h2>${fmtLong(iso)}</h2></div>
   <div class="dnav"><button class="btn" data-act="prev" aria-label="Dia anterior">←</button><button class="btn" data-act="today">Hoje</button><button class="btn" data-act="next" aria-label="Próximo dia">→</button></div></div>
-  <div class="grid2"><div>${themeHTML}${groupsHTML(iso,true)}</div>
+  <div class="grid2 dayg"><div class="dmain">${themeHTML}${groupsHTML(iso,true)}</div>
   <aside class="side">
-    <div class="card"><div class="row" style="justify-content:space-between"><div><h3 style="margin:0">Progresso do dia</h3><div class="muted" style="font-size:13px" data-count="${iso}">${allItems(iso).filter(i=>(ds.c||{})[i.id]).length} de ${allItems(iso).length} itens</div></div><div class="ring ${p===100?"full":""}" data-ring="${iso}" style="--p:${p}"><b data-pct="${iso}">${p}%</b></div></div>
+    <div class="card c-prog"><div class="row" style="justify-content:space-between"><div><h3 style="margin:0">Progresso do dia</h3><div class="muted" style="font-size:13px" data-count="${iso}">${allItems(iso).filter(i=>(ds.c||{})[i.id]).length} de ${allItems(iso).length} itens</div></div><div class="ring ${p===100?"full":""}" data-ring="${iso}" style="--p:${p}"><b data-pct="${iso}">${p}%</b></div></div>
       <div class="row" style="margin-top:10px"><button class="btn ghost" data-act="checkall">Marcar tudo</button><button class="btn ghost" data-act="clearall">Desmarcar tudo</button></div></div>
-    ${al?`<div class="card"><h3>Avisos</h3>${al}</div>`:""}
-    <div class="card"><h3>Registro do dia</h3>${prov}
-      <div class="field"><label for="f-horas">Horas efetivas de estudo</label><input id="f-horas" type="number" min="0" max="14" step="0.5" inputmode="decimal" data-field="horas" data-day="${iso}" value="${ds.horas??""}" placeholder="ex.: 5,5"></div>
+    ${al?`<div class="card c-av"><h3>Avisos</h3>${al}</div>`:""}
+    <div class="card c-reg"><h3>Registro do dia</h3>${prov}
+      ${restDay(iso)?"":`<div class="field"><label for="f-horas">Horas efetivas de estudo</label><input id="f-horas" type="number" min="0" max="14" step="0.5" inputmode="decimal" data-field="horas" data-day="${iso}" value="${ds.horas??""}" placeholder="ex.: 5,5"></div>`}
       <div class="field"><label>Energia e foco</label><div class="scale" role="group" aria-label="Energia de 1 a 5">${[1,2,3,4,5].map(n=>`<button data-act="energia" data-day="${iso}" data-v="${n}" aria-pressed="${ds.energia===n}">${n}</button>`).join("")}</div></div>
       <div class="field"><label for="f-notas">Anotações, dúvidas e bloqueios</label><textarea id="f-notas" data-field="notas" data-day="${iso}" placeholder="O que travou, o que levar ao fechamento, dúvidas para a próxima aula…">${esc(ds.notas||"")}</textarea></div></div>
-    <div class="card"><h3>Próximos 7 dias</h3>${up.length?`<ul class="upc">${up.map(([d,t])=>`<li><span class="mono">${WDS[wd(d)]} ${fmt(d)}</span><span>${esc(t)}</span></li>`).join("")}</ul>`:`<p class="muted" style="margin:0">Nada especial. Siga a rotina.</p>`}</div>
+    <div class="card c-prox"><h3>Próximos 7 dias</h3>${up.length?`<ul class="upc">${up.map(([d,t])=>`<li><span class="mono">${WDS[wd(d)]} ${fmt(d)}</span><span>${esc(t)}</span></li>`).join("")}</ul>`:`<p class="muted" style="margin:0">Nada especial. Siga a rotina.</p>`}</div>
   </aside></div>`;
 }
 function weekDates(iso){const m=add(iso,-wd(iso));return [...Array(7)].map((_,i)=>add(m,i))}
@@ -593,7 +654,7 @@ function vSemana(){
   <div class="kpi"><div class="v">${test?WDS[wd(test[0])]+" "+fmt(test[0]):"—"}</div><div class="l">${test?esc(test[1].title):"Sem prova nesta semana"}</div></div>
   <div class="kpi"><div class="v">${ds.reduce((a,d)=>a+(+dayState(d).horas||0),0).toLocaleString("pt-BR")}h</div><div class="l">Horas registradas</div></div></div>
   <div class="wk">${ds.map(d=>{const k=kind(d),L=lesson(d),F=k==="study"?frente(d):null;const c=pct(completion(d));
-    return `<button class="wd ${d===todayISO()?"today":""} ${k!=="study"?"we":""}" data-goto="${d}"><span class="d">${WDS[wd(d)]} ${fmt(d)}</span>${L?typeChip(L):k==="free"?'<span class="chip free">Livre</span>':k==="weekend"?'<span class="chip free">Fim de semana</span>':""}<span class="tt">${esc(L?L.title:k==="free"?DATA.free[d]:k==="weekend"?"Faculdade + Anki":k==="pre"?"Configuração":"—")}</span>${F?`<span class="muted" style="font-size:12.5px">17h: ${esc(F.t)}</span>`:""}<span class="bar" style="margin-top:auto"><i data-bar="${d}" style="width:${c}%"></i></span><span class="mono" style="color:var(--muted)" data-pctl="${d}">${c}% feito</span></button>`}).join("")}</div>
+    return `<button class="wd ${d===todayISO()?"today":""} ${k!=="study"?"we":""}" data-goto="${d}"><span class="d">${WDS[wd(d)]} ${fmt(d)}</span>${L?typeChip(L):k==="free"?'<span class="chip free">Livre</span>':k==="weekend"?'<span class="chip free">Fim de semana</span>':""}<span class="tt">${esc(L?ltitle(d):k==="free"?DATA.free[d]:k==="weekend"?"Faculdade + Anki":k==="pre"?"Configuração":"—")}</span>${F?`<span class="muted" style="font-size:12.5px">17h: ${esc(F.t)}</span>`:""}<span class="bar" style="margin-top:auto"><i data-bar="${d}" style="width:${c}%"></i></span><span class="mono" style="color:var(--muted)" data-pctl="${d}">${c}% feito</span></button>`}).join("")}</div>
   <p class="muted" style="margin-top:12px">Toque em um dia para abrir o checklist completo.</p>`;
 }
 let calFilter="todos", calOpen=false;
@@ -605,18 +666,20 @@ function vCal(){
   <div class="toolbar"><button class="btn primary" data-act="expand">${calOpen?"Recolher tudo":"Abrir tudo"}</button><button class="btn" data-act="gotoday">Ir para hoje</button>
   <label class="muted" for="calf" style="font-size:13px">Mostrar</label><select id="calf" data-act="calfilter"><option value="todos" ${calFilter==="todos"?"selected":""}>Todos os dias</option><option value="estudo" ${calFilter==="estudo"?"selected":""}>Só dias de estudo</option><option value="provas" ${calFilter==="provas"?"selected":""}>Só provas</option><option value="pendentes" ${calFilter==="pendentes"?"selected":""}>Dias passados incompletos</option></select></div>
   ${Object.entries(weeks).map(([w,ds])=>{const vis=ds.filter(pass);if(!vis.length)return"";return `<section class="wblock"><h3>Semana ${w} <span class="mono" style="color:var(--muted)">${fmt(ds[0])}–${fmt(ds[ds.length-1])}</span> <span class="muted" style="font-family:var(--body);font-size:14px;font-weight:500">${esc(wgoal(w))}</span></h3>
-  ${vis.map(dd=>{const L=lesson(dd),k=kind(dd),c=pct(completion(dd));const title=L?L.title:k==="skip"?"Dia adiado — sem aula":k==="free"?DATA.free[dd]:k==="weekend"?(inTrip(dd)?"Viagem — só Anki":onVac(dd)?"Fim de semana (férias) — Anki + opcional":"Fim de semana — faculdade + Anki"):"—";
-   return `<details class="day ${dd===t?"is-today":""}" id="d-${dd}" ${calOpen||dd===t?"open":""}><summary><span class="mono">${WDS[wd(dd)]} ${fmt(dd)}</span><span class="sum-t">${typeChip(L)} ${esc(title)}</span><span class="bar"><i data-bar="${dd}" style="width:${c}%"></i></span></summary><div class="body">${L?`<p class="muted" style="margin:8px 0">${esc(L.subs.join(" · "))}</p>`:""}${k==="study"?`<button class="btn ghost" style="margin-bottom:8px" data-act="skip" data-day="${dd}">Não vou estudar neste dia → adiar</button>`:k==="skip"?`<button class="btn ghost" style="margin-bottom:8px" data-act="unskip" data-day="${dd}">Desfazer adiamento</button>`:""}${groupsHTML(dd,false)}</div></details>`}).join("")}</section>`}).join("")}`;
+  ${vis.map(dd=>{const L=lesson(dd),k=kind(dd),c=pct(completion(dd));const title=L?ltitle(dd):k==="skip"?"Dia adiado — sem aula":k==="free"?DATA.free[dd]:k==="weekend"?(inTrip(dd)?"Viagem — só Anki":onVac(dd)?"Fim de semana (férias) — Anki + opcional":"Fim de semana — faculdade + Anki"):"—";
+   return `<details class="day ${dd===t?"is-today":""}" id="d-${dd}" ${calOpen||dd===t?"open":""}><summary><span class="mono">${WDS[wd(dd)]} ${fmt(dd)}</span><span class="sum-t">${typeChip(L)} ${esc(title)}</span><span class="bar"><i data-bar="${dd}" style="width:${c}%"></i></span></summary><div class="body">${L?`<p class="muted" style="margin:8px 0">${esc(L.subs.join(" · "))}</p>`:""}${advs().includes(dd)?`<button class="btn ghost" style="margin-bottom:8px" data-act="unadv" data-day="${dd}">Desfazer adiantamento</button>`:k==="study"?`<button class="btn ghost" style="margin-bottom:8px" data-act="skip" data-day="${dd}">Não vou estudar neste dia → adiar</button>`:k==="skip"?`<button class="btn ghost" style="margin-bottom:8px" data-act="unskip" data-day="${dd}">Desfazer adiamento</button>`:""}${canAdv(dd)?`<button class="btn ghost" style="margin-bottom:8px" data-act="adv" data-day="${dd}">${k==="study"?"Fiz também a próxima aula → adiantar":"Estudei neste dia → adiantar"}</button>`:""}${groupsHTML(dd,false)}</div></details>`}).join("")}</section>`}).join("")}`;
 }
-function streak(){let n=0,d=todayISO();if(completion(d)<.8)d=add(d,-1);while(d>=PLAN_START&&completion(d)>=.8){n++;d=add(d,-1)}return n}
+function restDay(iso){const k=kind(iso);return k==="weekend"||k==="free"}
+function avgDay(iso){if(kind(iso)!=="study")return false;const L=lesson(iso);if(!L||L.type==="prova"||L.type==="mensal")return false;return !/^(Revisão|Rodada)/.test(L.title)}
+function avgHours(t){const ds=studyDays().filter(d=>d<=t&&avgDay(d)&&+dayState(d).horas>0);const tot=ds.reduce((a,d)=>a+(+dayState(d).horas),0);return {n:ds.length,avg:ds.length?tot/ds.length:null}}
 function vProg(){
-  const t=todayISO(), past=STUDY.filter(d=>d<=t&&kind(d)==="study");
+  const t=todayISO(), past=studyDays().filter(d=>d<=t);
   const done=past.filter(d=>completion(d)>=.8).length;
-  const allStudy=STUDY.filter(d=>kind(d)==="study");
-  const lessonsDone=allStudy.filter(d=>{const c=dayState(d).c||{};return c.b1&&c.b2}).length;
+  const allStudy=studyDays();
+  let lessonsDone=0;for(let n=1;n<=DATA.S.length;n++)if(lessonDone(n))lessonsDone++;
   const provas=allStudy.filter(d=>provaNum(d)).map(d=>[d,lesson(d),dayState(d).nota]);
   const notas=provas.filter(x=>x[2]!==undefined&&x[2]!=="").map(x=>+x[2]);
-  const hrs=Object.values(state.days).reduce((a,s)=>a+(+s.horas||0),0);
+  const hrs=Object.values(state.days).reduce((a,s)=>a+(+s.horas||0),0), ah=avgHours(t);
   // heatmap
   let hm=`<div class="heatwrap"><div class="heat"><span></span>${["S","T","Q","Q","S","S","D"].map(x=>`<span class="wl">${x}</span>`).join("")}`;
   let d=VIEW_START,lastM=-1;const VE2=viewEnd();while(d<=VE2){const m=P(d).getMonth();hm+=`<span class="wl">${m!==lastM?MONTHS[m]:""}</span>`;lastM=m;for(let i=0;i<7;i++){const x=add(d,i);const c=completion(x);const cls=x>t?"fut":c>=.8?"l3":c>=.4?"l2":c>0?"l1":"";hm+=`<span class="c ${cls} ${x===t?"today":""}" title="${WDN[i]} ${fmt(x)} · ${pct(c)}%"></span>`}d=add(d,7)}hm+="</div></div>";
@@ -628,19 +691,20 @@ function vProg(){
   svg+=`</g></svg>`;
   // modules progress by day ranges
   const modNames=["O que é IB","Contabilidade","EV, múltiplos e mat. financeira","Valuation relativa e economia","DCF e valuations especiais","M&A","PE e LBO","Mercado de capitais","Excel e PowerPoint","Consolidação"];
-  const lessonDay=n=>STUDY.find(d=>{const L=lesson(d);return L&&L.n===n});
-  const mods=modNames.map((nm,mi)=>{let tot=0,dn=0;DATA.S.forEach((s,i)=>{if(DATA.modOf[i]!==mi)return;const dd=lessonDay(i+1);if(!dd)return;tot++;const cc=dayState(dd).c||{};if(cc.b1&&cc.b2)dn++});return [String(mi),nm,tot?dn/tot:0]});
+  const mods=modNames.map((nm,mi)=>{let tot=0,dn=0;DATA.S.forEach((s,i)=>{if(DATA.modOf[i]!==mi)return;if(!eff()[i])return;tot++;if(lessonDone(i+1))dn++});return [String(mi),nm,tot?dn/tot:0]});
   return `<div class="sechead"><div><h2>Progresso</h2><p class="muted" style="margin:4px 0 0">Tudo calculado a partir do que você marcou. Um dia conta como concluído com 80% ou mais do checklist.</p></div><button class="btn primary" data-act="copyweek">Copiar resumo da semana</button></div>
   <div class="kpis"><div class="kpi"><div class="v">${lessonsDone}/${DATA.S.length}</div><div class="l">Aulas e provas feitas (Blocos 1 e 2 marcados)</div></div>
   <div class="kpi"><div class="v">${past.length?pct(done/past.length):0}%</div><div class="l">Dias de estudo até hoje com 80%+ (${done} de ${past.length})</div></div>
-  <div class="kpi"><div class="v">${streak()}</div><div class="l">Dias seguidos com 80%+</div></div>
+  <div class="kpi"><div class="v">${ah.avg===null?"—":ah.avg.toLocaleString("pt-BR",{maximumFractionDigits:1})+"h"}</div><div class="l">Horas médias de estudo por dia (${ah.n} ${ah.n===1?"dia":"dias"}; sem provas, revisões e descanso)</div></div>
   <div class="kpi"><div class="v">${notas.length?Math.round(notas.reduce((a,b)=>a+b,0)/notas.length):"—"}${notas.length?"%":""}</div><div class="l">Média das provas (${notas.length} registradas)</div></div>
   <div class="kpi"><div class="v">${hrs.toLocaleString("pt-BR")}h</div><div class="l">Horas de estudo registradas</div></div></div>
   <div class="grid2"><div class="card"><h3>Notas das provas</h3><p class="muted" style="margin:0 0 8px;font-size:13px">Verde: 80% ou mais (avança) · Âmbar: 65–79% (reforço) · Vermelho: abaixo de 65% (repete). S = semanal, M = mensal.</p><div class="chartwrap">${svg}</div></div>
   <div class="card"><h3>Módulos</h3><div class="mods">${mods.map(([c,nm,v])=>`<div class="m"><span>${esc(c)} · ${esc(nm)}</span><span class="bar"><i style="width:${pct(v)}%"></i></span><span class="mono">${pct(v)}%</span></div>`).join("")}</div></div></div>
   <div class="card" style="margin-top:18px"><h3>Mapa de consistência</h3><p class="muted" style="margin:0 0 10px;font-size:13px">Cada quadrado é um dia. Quanto mais verde, mais do checklist foi feito.</p>${hm}</div>
   <div class="card" style="margin-top:18px"><h3>Dias adiados</h3><p class="muted" style="margin:0 0 10px;font-size:14px">Na aba Hoje (ou em qualquer dia do Calendário), use “Não vou estudar neste dia → adiar”. Aquele dia vira dia sem aula e todo o cronograma seguinte anda 1 dia útil para a frente, provas incluídas. Desfazer traz tudo de volta. Os dias que já passaram não mudam.</p>
-  ${skips().length?`<ul class="upc">${skips().slice().sort().map(d=>`<li><span class="mono">${WDS[wd(d)]} ${fmt(d)}</span><span style="flex:1">Dia adiado</span><button class="btn ghost" data-act="unskip" data-day="${d}">Desfazer</button></li>`).join("")}</ul><p style="margin:10px 0 0;font-size:14px"><b>Fim do cronograma agora:</b> ${fmtLong(lastLessonDate())} (${(n=>n?n+" dia"+(n>1?"s úteis":" útil")+" além do plano refeito em 1/12":"o plano refeito em 1/12 já considera os 20 dias de novembro")(skips().filter(d=>d>"2026-11-30").length)}). Lembre de avisar a conversa do briefing no fechamento de sexta.</p>`:`<p style="margin:0;font-size:14px">Nenhum dia adiado. O cronograma termina em ${fmtLong(lastLessonDate())}.</p>`}</div>
+  ${skips().length?`<ul class="upc">${skips().slice().sort().map(d=>`<li><span class="mono">${WDS[wd(d)]} ${fmt(d)}</span><span style="flex:1">Dia adiado</span><button class="btn ghost" data-act="unskip" data-day="${d}">Desfazer</button></li>`).join("")}</ul><p style="margin:10px 0 0;font-size:14px"><b>Fim do cronograma agora:</b> ${fmtLong(lastLessonDate())} (${(n=>n?n+" dia"+(n>1?"s úteis":" útil")+" além do plano refeito em 1/12":"o plano refeito em 1/12 já considera os 20 dias de novembro")(Math.max(0,skips().filter(d=>d>"2026-11-30").length-advs().length))}). Lembre de avisar a conversa do briefing no fechamento de sexta.</p>`:`<p style="margin:0;font-size:14px">Nenhum dia adiado. O cronograma termina em ${fmtLong(lastLessonDate())}.</p>`}</div>
+  <div class="card" style="margin-top:18px"><h3>Dias adiantados</h3><p class="muted" style="margin:0 0 10px;font-size:14px">Na aba Hoje (ou no Calendário), use “Fiz também a próxima aula → adiantar” quando fizer duas aulas no mesmo dia, ou “Estudei neste dia de descanso → adiantar” num fim de semana ou feriado. A próxima aula vem para aquele dia e todo o cronograma seguinte anda 1 dia de estudo para trás, provas incluídas. Um adiantamento compensa um adiamento. Desfazer traz tudo de volta.</p>
+  ${advs().length?`<ul class="upc">${advs().slice().sort().map(d=>`<li><span class="mono">${WDS[wd(d)]} ${fmt(d)}</span><span style="flex:1">${STUDYSET.has(d)?"Duas aulas no mesmo dia":"Dia de descanso usado para estudar"}</span><button class="btn ghost" data-act="unadv" data-day="${d}">Desfazer</button></li>`).join("")}</ul>`:`<p style="margin:0;font-size:14px">Nenhum dia adiantado.</p>`}</div>
   <div class="card" style="margin-top:18px" id="synccard"><h3>Sincronização entre aparelhos</h3>
   ${gist.token&&gist.id?`<p style="margin:0 0 10px;font-size:14px">✅ Este aparelho está sincronizado pela sua conta do GitHub${lastSync?` · última sincronização às ${hhmm(lastSync)}`:""}. Marque em qualquer aparelho: o outro atualiza ao abrir ou voltar para o painel.</p>
   <div class="row"><button class="btn primary" data-act="gh-sync">Sincronizar agora</button><button class="btn" data-act="gh-off">Desconectar este aparelho</button></div>`
@@ -765,7 +829,7 @@ function toast(t){const el=document.getElementById("toast");el.textContent=t;el.
 function weekSummary(){
   const ds=weekDates(viewDate||todayISO()), w=week(ds[0]>=PLAN_START?ds[0]:ds[4]);
   let s=`RESUMO DO PAINEL — Semana ${w} (${fmt(ds[0])} a ${fmt(ds[6])})\nConteúdo: ${wgoal(w)}\n\n`;
-  ds.forEach(d=>{const k=kind(d),L=lesson(d),st=dayState(d);if(k==="study"){s+=`${WDS[wd(d)]} ${fmt(d)} · ${L.title} · ${pct(completion(d))}% do checklist`;if(st.nota!==undefined&&st.nota!=="")s+=` · nota ${st.nota}%`;if(st.horas)s+=` · ${st.horas}h`;if(st.energia)s+=` · energia ${st.energia}/5`;s+="\n";const c=st.c||{};const miss=allItems(d).filter(i=>!c[i.id]).map(i=>i.lb);if(miss.length&&d<=todayISO())s+=`   Não feito: ${miss.join("; ")}\n`;if(st.notas)s+=`   Anotações: ${st.notas.replace(/\n/g," / ")}\n`}});
+  ds.forEach(d=>{const k=kind(d),L=lesson(d),st=dayState(d);if(k==="study"){s+=`${WDS[wd(d)]} ${fmt(d)} · ${ltitle(d)}${advs().includes(d)?" (adiantado)":""} · ${pct(completion(d))}% do checklist`;if(st.nota!==undefined&&st.nota!=="")s+=` · nota ${st.nota}%`;if(st.horas)s+=` · ${st.horas}h`;if(st.energia)s+=` · energia ${st.energia}/5`;s+="\n";const c=st.c||{};const miss=allItems(d).filter(i=>!c[i.id]).map(i=>i.lb);if(miss.length&&d<=todayISO())s+=`   Não feito: ${miss.join("; ")}\n`;if(st.notas)s+=`   Anotações: ${st.notas.replace(/\n/g," / ")}\n`}});
   const low=[];DATA.mods.forEach((m,mi)=>m[4].forEach((tp,ti)=>{const v=state.topics[`${mi}-${ti}`];if(v&&v<4)low.push(`${tp} (N${v})`)}));
   if(low.length)s+=`\nTópicos abaixo de N4: ${low.slice(0,15).join("; ")}\n`;
   const act=appsList().filter(a=>APP_ACT.includes(a.status));if(act.length)s+=`\nCandidaturas ativas (${act.length}):\n`+act.map(a=>`   ${a.empresa} — ${a.vaga} · ${a.status}${a.prox?" · próxima ação: "+a.prox+(a.proxData?" ("+fmt(a.proxData)+")":""):""}`).join("\n")+"\n";
@@ -806,6 +870,7 @@ document.addEventListener("click",e=>{
   else if(a==="gotoday"){const el=document.getElementById("d-"+todayISO());if(el){el.open=true;el.scrollIntoView({block:"start"})}else toast("Hoje está fora do cronograma")}
   else if(a==="lvl"){const id=b.dataset.t,v=Number(b.dataset.v);state.topics[id]=state.topics[id]===v?0:v;saveTopics();b.parentElement.querySelectorAll("button").forEach(x=>x.setAttribute("aria-pressed",String(Number(x.dataset.v)===state.topics[id])));const mi=id.split("-")[0],tops=DATA.mods[mi][4];const av=tops.reduce((s,_,ti)=>s+(state.topics[mi+"-"+ti]||0),0)/tops.length;const el=document.querySelector(`[data-tavg="${mi}"]`);if(el)el.textContent="média N"+av.toFixed(1).replace(".",",")}
   else if(a==="tfilter"){tFilter=!tFilter;render()}
+  else if(a==="adv"||a==="unadv"){const d=b.dataset.day;let s=advs().slice();if(a==="adv"){if(!s.includes(d))s.push(d)}else s=s.filter(x=>x!==d);state.settings.adv=s;saveSettings();render();window.scrollTo(0,sy);toast(a==="adv"?"Adiantado: o cronograma voltou 1 dia de estudo":"Desfeito: o cronograma andou 1 dia de estudo")}
   else if(a==="skip"||a==="unskip"){const d=b.dataset.day;let s=skips().slice();if(a==="skip"){if(!s.includes(d))s.push(d)}else s=s.filter(x=>x!==d);state.settings.skip=s;saveSettings();render();window.scrollTo(0,sy);toast(a==="skip"?"Dia adiado: o cronograma andou 1 dia útil":"Desfeito: o cronograma voltou 1 dia útil")}
   else if(a==="copyweek"){const box=document.getElementById("bk")||null;copyText(weekSummary(),"bk")}
   else if(a==="gh-connect"){const v=(document.getElementById("gh-token")||{}).value;connectGist(v)}
