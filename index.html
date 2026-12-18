@@ -430,6 +430,8 @@ function ltitle(iso){return lessonsOf(iso).map(L=>L.title).join(" + ")}
 function lessonDone(n){const p=POS[n-1];if(p===undefined)return false;const E=eff(),d=E[p];if(!d)return false;const c=dayState(d).c||{};const second=p>=1&&E[p-1]===d;const t=DATA.S[n-1][4];
   if(t!=="prova"&&t!=="mensal"){const nd=nextStudyDate(d);if(nd&&nd>=NEWDAY){const c2=dayState(nd).c||{};return !!((second?c.xb1:c.b1)&&(second?c2.b2p2:c2.b2p))}}
   return !!(second?(c.xb1&&c.xb2):(c.b1&&c.b2))}
+function lessonStarted(n){const p=POS[n-1];if(p===undefined)return false;const E=eff(),d=E[p];if(!d)return false;const c=dayState(d).c||{};const second=p>=1&&E[p-1]===d;return !!(second?c.xb1:c.b1)}
+function lessonCredit(n){return lessonDone(n)?1:lessonStarted(n)?.5:0}
 function nextAfterRest(iso){const E=eff();const i=E.findIndex(d=>d>iso);return i>=0&&i<NPOS?mkLesson(SEQ[i]):null}
 function canAdv(iso){if(iso<PLAN_START||advs().includes(iso))return false;const k=kind(iso);let N=null;
   if(k==="study"){const ls=lessonsOf(iso);if(ls.length!==1)return false;const p=POS[ls[0].n-1];N=p+1<NPOS?mkLesson(SEQ[p+1]):null}
@@ -775,7 +777,7 @@ function vProg(){
   svg+=`</g></svg>`;
   // modules progress by day ranges
   const modNames=["O que é IB","Contabilidade","EV, múltiplos e mat. financeira","Valuation relativa e economia","DCF e valuations especiais","M&A","PE e LBO","Mercado de capitais","Excel e PowerPoint","Consolidação"];
-  const mods=modNames.map((nm,mi)=>{let tot=0,dn=0;SEQ.forEach((i,p)=>{if(DATA.modOf[i]!==mi)return;if(!eff()[p])return;tot++;if(lessonDone(i+1))dn++});return [String(mi),nm,tot?dn/tot:0]});
+  const mods=modNames.map((nm,mi)=>{let tot=0,dn=0;SEQ.forEach((i,p)=>{if(DATA.modOf[i]!==mi)return;if(!eff()[p])return;tot++;dn+=lessonCredit(i+1)});return [String(mi),nm,tot?dn/tot:0]});
   return `<div class="sechead"><div><h2>Progresso</h2><p class="muted" style="margin:4px 0 0">Tudo calculado a partir do que você marcou. Um dia conta como concluído com 80% ou mais do checklist.</p></div><button class="btn primary" data-act="copyweek">Copiar resumo da semana</button></div>
   <div class="kpis"><div class="kpi"><div class="v">${lessonsDone}/${NPOS}</div><div class="l">Aulas e provas feitas (Blocos 1 e 2 marcados)</div></div>
   <div class="kpi"><div class="v">${past.length?pct(done/past.length):0}%</div><div class="l">Dias de estudo até hoje com 80%+ (${done} de ${past.length})</div></div>
@@ -783,7 +785,7 @@ function vProg(){
   <div class="kpi"><div class="v">${notas.length?Math.round(notas.reduce((a,b)=>a+b,0)/notas.length):"—"}${notas.length?"%":""}</div><div class="l">Média das provas (${notas.length} registradas)</div></div>
   <div class="kpi"><div class="v">${hrs.toLocaleString("pt-BR")}h</div><div class="l">Horas de estudo registradas</div></div></div>
   <div class="grid2"><div class="card"><h3>Notas das provas</h3><p class="muted" style="margin:0 0 8px;font-size:13px">Verde: 80% ou mais (avança) · Âmbar: 65–79% (reforço) · Vermelho: abaixo de 65% (repete). S = semanal, M = mensal.</p><div class="chartwrap">${svg}</div></div>
-  <div class="card"><h3>Módulos</h3><div class="mods">${mods.map(([c,nm,v])=>`<div class="m"><span>${esc(c)} · ${esc(nm)}</span><span class="bar"><i style="width:${pct(v)}%"></i></span><span class="mono">${pct(v)}%</span></div>`).join("")}</div></div></div>
+  <div class="card"><h3>Módulos</h3><p class="muted" style="margin:0 0 8px;font-size:13px">Aula dada (Bloco 1 marcado) conta meia aula. Com os exercícios (Bloco 2) marcados, conta inteira.</p><div class="mods">${mods.map(([c,nm,v])=>`<div class="m"><span>${esc(c)} · ${esc(nm)}</span><span class="bar"><i style="width:${pct(v)}%"></i></span><span class="mono">${pct(v)}%</span></div>`).join("")}</div></div></div>
   <div class="card" style="margin-top:18px"><h3>Mapa de consistência</h3><p class="muted" style="margin:0 0 10px;font-size:13px">Cada quadrado é um dia. Quanto mais verde, mais do checklist foi feito.</p>${hm}</div>
   <div class="card" style="margin-top:18px"><h3>Dias adiados</h3><p class="muted" style="margin:0 0 10px;font-size:14px">Na aba Hoje (ou em qualquer dia do Calendário), use “Não vou estudar neste dia → adiar”. Aquele dia vira dia sem aula e todo o cronograma seguinte anda 1 dia útil para a frente, provas incluídas. Desfazer traz tudo de volta. Os dias que já passaram não mudam.</p>
   ${skips().length?`<ul class="upc">${skips().slice().sort().map(d=>`<li><span class="mono">${WDS[wd(d)]} ${fmt(d)}</span><span style="flex:1">Dia adiado</span><button class="btn ghost" data-act="unskip" data-day="${d}">Desfazer</button></li>`).join("")}</ul><p style="margin:10px 0 0;font-size:14px"><b>Fim do cronograma agora:</b> ${fmtLong(lastLessonDate())} (${(n=>n?n+" dia"+(n>1?"s úteis":" útil")+" além do plano refeito em 1/12":"o plano refeito em 1/12 já considera os 20 dias de novembro")(Math.max(0,skips().filter(d=>d>"2026-11-30").length-advs().length))}). Lembre de avisar a conversa do briefing no fechamento de sexta.</p>`:`<p style="margin:0;font-size:14px">Nenhum dia adiado. O cronograma termina em ${fmtLong(lastLessonDate())}.</p>`}</div>
